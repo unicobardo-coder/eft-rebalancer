@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ETF Rebalancer (Borsa Italiana / Directa)</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen p-4 md:p-8 font-sans">
   <div class="max-w-6xl mx-auto space-y-6">
@@ -41,6 +42,27 @@
       </div>
     </div>
 
+    <!-- Controllo Percentuali Target -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div class="space-y-1">
+        <div class="text-sm font-semibold text-white">
+          Percentuali Target desiderate (colonna <span class="text-emerald-400">Target %</span> nella tabella)
+        </div>
+        <div class="text-xs text-slate-400">
+          Somma attuale: <span id="targetSumBadge" class="font-mono font-bold px-2 py-0.5 rounded bg-slate-800">0.0%</span>
+          <span class="ml-2">Modifica i numeri nella colonna <strong>Target %</strong> qui sotto.</span>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button onclick="normalizeTargets()" class="bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold px-3 py-2 rounded-lg transition">
+          Normalizza a 100%
+        </button>
+        <button onclick="resetDefaults()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-2 rounded-lg transition">
+          Reset predefiniti
+        </button>
+      </div>
+    </div>
+
     <!-- Tabella Portafoglio -->
     <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
       <table class="w-full text-sm text-left">
@@ -49,7 +71,7 @@
             <th class="px-4 py-3">Ticker (.MI)</th>
             <th class="px-4 py-3">Quote attuali</th>
             <th class="px-4 py-3">Prezzo (€)</th>
-            <th class="px-4 py-3">Target %</th>
+            <th class="px-4 py-3 text-emerald-300">Target %</th>
             <th class="px-4 py-3 text-right">Attuale %</th>
             <th class="px-4 py-3 text-right text-emerald-400">Quote +</th>
             <th class="px-4 py-3 text-right">Spesa €</th>
@@ -73,4 +95,561 @@
       </div>
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
         <div class="text-xs text-slate-400">Totale speso (<span id="spentPct">0%</span>)</div>
-        <div id="sum
+        <div id="sumSpent" class="text-xl font-bold text-emerald-400 mt-1">0.00 €</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs text-slate-400">Resto non spendibile</div>
+        <div id="sumLeft" class="text-xl font-bold text-amber-400 mt-1">0.00 €</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs text-slate-400">Nuovo valore</div>
+        <div id="sumNew" class="text-xl font-bold mt-1">0.00 €</div>
+      </div>
+    </div>
+
+    <!-- Grafici Trend & Rette di Approssimazione -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-base font-semibold text-white">Trend Valore Portafoglio + Retta Rendimento</h2>
+          <span id="regValueStats" class="text-xs font-mono text-emerald-400">R²: -</span>
+        </div>
+        <p class="text-xs text-slate-400">
+          Basato sui calcoli salvati nello storico (con aggiunta della simulazione corrente). La linea tratteggiata è la regressione lineare $y = mx + q$.
+        </p>
+        <div class="h-64">
+          <canvas id="portfolioTrendChart"></canvas>
+        </div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-base font-semibold text-white">Pesi Attuali vs Target + Retta Trend</h2>
+          <span id="regWeightStats" class="text-xs font-mono text-sky-400">pendenza: -</span>
+        </div>
+        <p class="text-xs text-slate-400">
+          Confronta il peso percentuale post-acquisto con il target impostato e mostra la retta di approssimazione tra gli ETF.
+        </p>
+        <div class="h-64">
+          <canvas id="weightsTrendChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Storico Calcoli -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+        <h2 class="text-lg font-semibold text-white">Storico calcoli salvati</h2>
+        <div class="flex gap-2">
+          <button onclick="exportHistoryCSV()" class="bg-slate-800 hover:bg-slate-700 text-xs px-3 py-1.5 rounded-lg transition">
+            Esporta CSV
+          </button>
+          <button onclick="clearHistory()" class="bg-red-950/60 hover:bg-red-900/70 text-red-200 border border-red-900 text-xs px-3 py-1.5 rounded-lg transition">
+            Svuota storico
+          </button>
+        </div>
+      </div>
+      <div id="historyList" class="space-y-3 text-sm text-slate-300">
+        <p class="text-slate-500 text-xs">Nessun calcolo salvato al momento.</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEFAULT_PORTFOLIO = [
+      { ticker: "SWDA", shares: 15, price: 102.50, target_pct: 60 },
+      { ticker: "EIMI", shares: 25, price: 34.20, target_pct: 20 },
+      { ticker: "AGGH", shares: 40, price: 4.95, target_pct: 20 }
+    ];
+
+    let fetchedPrices = {};
+    let portfolio = JSON.parse(localStorage.getItem("etf_portfolio")) || structuredClone(DEFAULT_PORTFOLIO);
+    let history = JSON.parse(localStorage.getItem("etf_history")) || [];
+    let portfolioChart = null;
+    let weightsChart = null;
+
+    async function loadPrices() {
+      try {
+        const res = await fetch("./prices.json?t=" + Date.now());
+        if (!res.ok) throw new Error("prices.json non trovato");
+        const data = await res.json();
+        fetchedPrices = data.prices || {};
+        document.getElementById("lastUpdate").textContent = data.updated_at || "N/D";
+        portfolio = portfolio.map(e => ({
+          ...e,
+          price: fetchedPrices[e.ticker.toUpperCase()] ?? e.price
+        }));
+      } catch {
+        document.getElementById("lastUpdate").textContent = "manuale (prices.json non trovato)";
+      }
+      renderTable();
+      renderHistory();
+      calculate(false);
+    }
+
+    function saveState() {
+      localStorage.setItem("etf_portfolio", JSON.stringify(portfolio));
+      localStorage.setItem("etf_budget", document.getElementById("budgetInput").value);
+    }
+
+    function showInfo(msg) {
+      const box = document.getElementById("infoBox");
+      box.textContent = msg;
+      box.classList.remove("hidden");
+      setTimeout(() => box.classList.add("hidden"), 3500);
+    }
+
+    function updateTargetBadge() {
+      const sum = portfolio.reduce((s, e) => s + (parseFloat(e.target_pct) || 0), 0);
+      const badge = document.getElementById("targetSumBadge");
+      badge.textContent = sum.toFixed(1) + "%";
+      badge.className = "font-mono font-bold px-2 py-0.5 rounded " + (
+        Math.abs(sum - 100) <= 0.05
+          ? "bg-emerald-950 text-emerald-300 border border-emerald-700"
+          : "bg-amber-950 text-amber-300 border border-amber-700"
+      );
+    }
+
+    function normalizeTargets() {
+      const sum = portfolio.reduce((s, e) => s + (parseFloat(e.target_pct) || 0), 0);
+      if (portfolio.length === 0) return;
+      if (sum <= 0) {
+        const equal = +(100 / portfolio.length).toFixed(2);
+        portfolio.forEach((e, i) => {
+          e.target_pct = i === portfolio.length - 1 ? +(100 - equal * (portfolio.length - 1)).toFixed(2) : equal;
+        });
+      } else {
+        let running = 0;
+        portfolio.forEach((e, i) => {
+          if (i === portfolio.length - 1) {
+            e.target_pct = Math.max(0, +(100 - running).toFixed(2));
+          } else {
+            const val = +((e.target_pct / sum) * 100).toFixed(2);
+            e.target_pct = val;
+            running += val;
+          }
+        });
+      }
+      saveState();
+      renderTable();
+      calculate(false);
+      showInfo("Percentuali normalizzate al 100%.");
+    }
+
+    function resetDefaults() {
+      localStorage.removeItem("etf_portfolio");
+      portfolio = structuredClone(DEFAULT_PORTFOLIO);
+      saveState();
+      renderTable();
+      calculate(false);
+      showInfo("Portafoglio ripristinato ai valori predefiniti.");
+    }
+
+    function addRow() {
+      portfolio.push({ ticker: "VWCE", shares: 0, price: fetchedPrices["VWCE"] || 100, target_pct: 0 });
+      renderTable();
+      updateTargetBadge();
+    }
+
+    function removeRow(index) {
+      portfolio.splice(index, 1);
+      renderTable();
+      calculate(false);
+    }
+
+    function updateField(index, field, value) {
+      if (field === "ticker") {
+        const t = value.toUpperCase().trim();
+        portfolio[index].ticker = t;
+        if (fetchedPrices[t]) portfolio[index].price = fetchedPrices[t];
+      } else {
+        portfolio[index][field] = parseFloat(value) || 0;
+      }
+      saveState();
+      updateTargetBadge();
+      if (field === "ticker") renderTable();
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById("etfTableBody");
+      tbody.innerHTML = "";
+      portfolio.forEach((e, i) => {
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-800/40";
+        tr.innerHTML = `
+          <td class="px-4 py-2">
+            <input type="text" value="${e.ticker}" onchange="updateField(${i}, 'ticker', this.value)"
+              class="w-20 bg-slate-950 border border-slate-700 rounded px-2 py-1 uppercase font-mono text-white" />
+          </td>
+          <td class="px-4 py-2">
+            <input type="number" step="1" min="0" value="${e.shares}" oninput="updateField(${i}, 'shares', this.value); calculate(false);"
+              class="w-20 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white" />
+          </td>
+          <td class="px-4 py-2">
+            <input type="number" step="0.0001" min="0" value="${e.price}" oninput="updateField(${i}, 'price', this.value); calculate(false);"
+              class="w-24 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white" />
+          </td>
+          <td class="px-4 py-2">
+            <input type="number" step="0.5" min="0" max="100" value="${e.target_pct}" oninput="updateField(${i}, 'target_pct', this.value); calculate(false);"
+              class="w-24 bg-slate-950 border border-emerald-700/70 rounded px-2 py-1 text-emerald-200 font-mono font-semibold" />
+          </td>
+          <td id="curPct-${i}" class="px-4 py-2 text-right font-mono text-slate-300">-</td>
+          <td id="buyQty-${i}" class="px-4 py-2 text-right font-mono font-bold text-emerald-400">-</td>
+          <td id="spent-${i}" class="px-4 py-2 text-right font-mono text-slate-200">-</td>
+          <td id="newPct-${i}" class="px-4 py-2 text-right font-mono text-slate-300">-</td>
+          <td class="px-4 py-2 text-center">
+            <button onclick="removeRow(${i})" class="text-slate-500 hover:text-red-400 px-2">✕</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+      updateTargetBadge();
+    }
+
+    function linearRegression(ys) {
+      const n = ys.length;
+      if (n < 2) return { m: 0, q: ys[0] ?? 0, r2: 0, line: ys.slice() };
+      let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+      for (let i = 0; i < n; i++) {
+        sumX += i;
+        sumY += ys[i];
+        sumXY += i * ys[i];
+        sumXX += i * i;
+      }
+      const denom = n * sumXX - sumX * sumX;
+      const m = denom !== 0 ? (n * sumXY - sumX * sumY) / denom : 0;
+      const q = (sumY - m * sumX) / n;
+      const meanY = sumY / n;
+      let ssTot = 0, ssRes = 0;
+      const line = [];
+      for (let i = 0; i < n; i++) {
+        const pred = m * i + q;
+        line.push(pred);
+        ssTot += Math.pow(ys[i] - meanY, 2);
+        ssRes += Math.pow(ys[i] - pred, 2);
+      }
+      const r2 = ssTot > 0 ? Math.max(0, 1 - ssRes / ssTot) : 1;
+      return { m, q, r2, line };
+    }
+
+    function renderCharts(items, newTotal) {
+      // 1. Trend Valore Portafoglio + Retta di approssimazione
+      const orderedHistory = history.slice().reverse();
+      const labels = orderedHistory.map((h, i) => h.date ? h.date.split(",")[0] : `Run ${i + 1}`);
+      const values = orderedHistory.map(h => {
+        const cur = h.items.reduce((s, x) => s + x.shares * x.price, 0);
+        return +(cur + (h.totalSpent || 0)).toFixed(2);
+      });
+      labels.push("Simulazione");
+      values.push(+newTotal.toFixed(2));
+
+      const regVal = linearRegression(values);
+      document.getElementById("regValueStats").textContent =
+        `m=${regVal.m >= 0 ? "+" : ""}${regVal.m.toFixed(1)}€ | R²=${regVal.r2.toFixed(2)}`;
+
+      if (portfolioChart) portfolioChart.destroy();
+      portfolioChart = new Chart(document.getElementById("portfolioTrendChart"), {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            {
+              label: "Valore portafoglio (€)",
+              data: values,
+              borderColor: "#10b981",
+              backgroundColor: "rgba(16,185,129,0.15)",
+              tension: 0.25,
+              fill: true
+            },
+            {
+              label: "Retta approssimazione",
+              data: regVal.line,
+              borderColor: "#f59e0b",
+              borderDash: [6, 6],
+              pointRadius: 0,
+              fill: false
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: "#cbd5e1", boxWidth: 12 } } },
+          scales: {
+            x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } },
+            y: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } }
+          }
+        }
+      });
+
+      // 2. Pesi Attuali vs Target + Retta di trend
+      const tickers = items.map(e => e.ticker || "ETF");
+      const newPcts = items.map(e => newTotal > 0 ? +(((e.current_value + e.spent_eur) / newTotal) * 100).toFixed(2) : 0);
+      const targetPcts = items.map(e => +(e.target_pct || 0).toFixed(2));
+      const regWeight = linearRegression(newPcts);
+      document.getElementById("regWeightStats").textContent =
+        `pendenza=${regWeight.m >= 0 ? "+" : ""}${regWeight.m.toFixed(2)}%`;
+
+      if (weightsChart) weightsChart.destroy();
+      weightsChart = new Chart(document.getElementById("weightsTrendChart"), {
+        type: "bar",
+        data: {
+          labels: tickers,
+          datasets: [
+            {
+              label: "Nuova %",
+              data: newPcts,
+              backgroundColor: "rgba(56,189,248,0.65)"
+            },
+            {
+              label: "Target %",
+              data: targetPcts,
+              backgroundColor: "rgba(16,185,129,0.45)"
+            },
+            {
+              type: "line",
+              label: "Retta approssimazione",
+              data: regWeight.line,
+              borderColor: "#f43f5e",
+              borderDash: [5, 5],
+              pointRadius: 3,
+              fill: false
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: "#cbd5e1", boxWidth: 12 } } },
+          scales: {
+            x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } },
+            y: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } }
+          }
+        }
+      });
+    }
+
+    function portfolioImbalanceScore(items, extraIdx, extraPrice) {
+      let totalVal = 0;
+      const vals = items.map((item, idx) => {
+        const v = item.current_value + item.spent_eur + (idx === extraIdx ? extraPrice : 0);
+        totalVal += v;
+        return v;
+      });
+      if (totalVal <= 0) return 0;
+      return items.reduce((sum, item, idx) => {
+        const pct = (vals[idx] / totalVal) * 100;
+        const diff = pct - item.target_pct;
+        return sum + diff * diff;
+      }, 0);
+    }
+
+    function calculate(shouldSave = false) {
+      const errorBox = document.getElementById("errorBox");
+      errorBox.classList.add("hidden");
+      const budget = parseFloat(document.getElementById("budgetInput").value) || 0;
+      saveState();
+      updateTargetBadge();
+
+      const totalTarget = portfolio.reduce((s, e) => s + (parseFloat(e.target_pct) || 0), 0);
+      if (Math.abs(totalTarget - 100) > 0.05) {
+        errorBox.textContent = `La somma delle percentuali target deve essere 100% (attuale: ${totalTarget.toFixed(2)}%). Usa "Normalizza a 100%" oppure modifica i campi Target %.`;
+        errorBox.classList.remove("hidden");
+        return;
+      }
+
+      const items = portfolio.map(e => ({
+        ...e,
+        current_value: e.shares * e.price,
+        shares_to_buy: 0,
+        spent_eur: 0
+      }));
+
+      const totalCurrent = items.reduce((s, e) => s + e.current_value, 0);
+      items.forEach(e => {
+        e.current_pct = totalCurrent > 0 ? (e.current_value / totalCurrent) * 100 : 0;
+      });
+
+      const totalAfter = totalCurrent + budget;
+      let totalShortfall = 0;
+      items.forEach(e => {
+        const targetVal = totalAfter * (e.target_pct / 100);
+        e.ideal_buy = Math.max(0, targetVal - e.current_value);
+        totalShortfall += e.ideal_buy;
+      });
+
+      items.forEach(e => {
+        const allocation = totalShortfall > 0 ? budget * (e.ideal_buy / totalShortfall) : 0;
+        if (e.price > 0) {
+          e.shares_to_buy = Math.floor(allocation / e.price);
+          e.spent_eur = e.shares_to_buy * e.price;
+        }
+      });
+
+      let remaining = budget - items.reduce((s, e) => s + e.spent_eur, 0);
+      while (true) {
+        let bestIdx = -1;
+        let bestScore = Infinity;
+        items.forEach((e, idx) => {
+          if (e.price > 0 && e.price <= remaining) {
+            const score = portfolioImbalanceScore(items, idx, e.price);
+            if (score < bestScore) {
+              bestScore = score;
+              bestIdx = idx;
+            }
+          }
+        });
+        if (bestIdx === -1) break;
+        items[bestIdx].shares_to_buy += 1;
+        items[bestIdx].spent_eur += items[bestIdx].price;
+        remaining -= items[bestIdx].price;
+      }
+
+      const totalSpent = items.reduce((s, e) => s + e.spent_eur, 0);
+      const newTotal = totalCurrent + totalSpent;
+      const spentPct = budget > 0 ? (totalSpent / budget) * 100 : 0;
+
+      items.forEach((e, i) => {
+        const newVal = e.current_value + e.spent_eur;
+        const newPct = newTotal > 0 ? (newVal / newTotal) * 100 : 0;
+        document.getElementById(`curPct-${i}`).textContent = e.current_pct.toFixed(2) + "%";
+        document.getElementById(`buyQty-${i}`).textContent = e.shares_to_buy > 0 ? `+${e.shares_to_buy}` : "0";
+        document.getElementById(`spent-${i}`).textContent = e.spent_eur.toFixed(2) + " €";
+        document.getElementById(`newPct-${i}`).textContent = newPct.toFixed(2) + "%";
+      });
+
+      document.getElementById("sumCurrent").textContent = totalCurrent.toFixed(2) + " €";
+      document.getElementById("sumSpent").textContent = totalSpent.toFixed(2) + " €";
+      document.getElementById("spentPct").textContent = spentPct.toFixed(1) + "%";
+      document.getElementById("sumLeft").textContent = remaining.toFixed(2) + " €";
+      document.getElementById("sumNew").textContent = newTotal.toFixed(2) + " €";
+
+      if (shouldSave) {
+        const record = {
+          id: Date.now(),
+          date: new Date().toLocaleString("it-IT"),
+          budget,
+          totalSpent,
+          remaining,
+          items: items.map(e => ({
+            ticker: e.ticker,
+            shares: e.shares,
+            shares_to_buy: e.shares_to_buy,
+            new_shares: e.shares + e.shares_to_buy,
+            price: e.price,
+            target_pct: e.target_pct,
+            spent_eur: e.spent_eur
+          }))
+        };
+        history.unshift(record);
+        localStorage.setItem("etf_history", JSON.stringify(history));
+        renderHistory();
+        showInfo("Calcolo e quantità salvati nello storico.");
+      }
+
+      renderCharts(items, newTotal);
+    }
+
+    function renderHistory() {
+      const container = document.getElementById("historyList");
+      if (history.length === 0) {
+        container.innerHTML = `<p class="text-slate-500 text-xs">Nessun calcolo salvato al momento.</p>`;
+        return;
+      }
+
+      container.innerHTML = history.map((h, i) => {
+        const buys = h.items.map(x => {
+          const totalAfter = x.new_shares ?? (x.shares + x.shares_to_buy);
+          const badgeClass = x.shares_to_buy > 0 ? "text-emerald-400 font-bold" : "text-slate-400";
+          return `<span class="inline-block bg-slate-950 border border-slate-700 px-2 py-0.5 rounded font-mono text-xs mr-1.5 mb-1">${x.ticker}: ${x.shares} <span class="${badgeClass}">+${x.shares_to_buy}</span> → <strong>${totalAfter}</strong> (${x.price.toFixed(2)}€)</span>`;
+        }).join("");
+
+        return `
+          <div class="bg-slate-950/60 border border-slate-800 rounded-lg p-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-x-3 text-xs">
+                <span class="text-slate-400 font-mono">${h.date}</span>
+                <span>Budget: <strong class="text-white">${h.budget.toFixed(2)} €</strong></span>
+                <span>Speso: <strong class="text-emerald-400">${h.totalSpent.toFixed(2)} €</strong></span>
+                <span>Resto: <strong class="text-amber-400">${h.remaining.toFixed(2)} €</strong></span>
+              </div>
+              <div class="pt-1">${buys || '<span class="text-xs text-slate-500">Nessun ETF nel salvataggio</span>'}</div>
+            </div>
+            <div class="flex flex-wrap gap-2 shrink-0">
+              <button onclick="applyHistoryShares(${i})" class="bg-emerald-700 hover:bg-emerald-600 text-white text-xs px-2.5 py-1 rounded">Applica quote</button>
+              <button onclick="loadHistoryEntry(${i})" class="bg-slate-800 hover:bg-slate-700 text-xs px-2.5 py-1 rounded">Ricarica</button>
+              <button onclick="deleteHistoryEntry(${i})" class="text-slate-500 hover:text-red-400 text-xs px-2 py-1">Elimina</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function applyHistoryShares(index) {
+      const h = history[index];
+      portfolio = h.items.map(x => ({
+        ticker: x.ticker,
+        shares: x.new_shares ?? (x.shares + x.shares_to_buy),
+        price: fetchedPrices[x.ticker.toUpperCase()] ?? x.price,
+        target_pct: x.target_pct
+      }));
+      saveState();
+      renderTable();
+      calculate(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      showInfo("Quantità totali aggiornate nel portafoglio.");
+    }
+
+    function loadHistoryEntry(index) {
+      const h = history[index];
+      document.getElementById("budgetInput").value = h.budget;
+      portfolio = h.items.map(x => ({
+        ticker: x.ticker,
+        shares: x.shares,
+        price: x.price,
+        target_pct: x.target_pct
+      }));
+      saveState();
+      renderTable();
+      calculate(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      showInfo("Piano ricaricato dal salvataggio.");
+    }
+
+    function deleteHistoryEntry(index) {
+      history.splice(index, 1);
+      localStorage.setItem("etf_history", JSON.stringify(history));
+      renderHistory();
+    }
+
+    function clearHistory() {
+      if (!confirm("Vuoi eliminare tutto lo storico dei calcoli?")) return;
+      history = [];
+      localStorage.removeItem("etf_history");
+      renderHistory();
+    }
+
+    function exportHistoryCSV() {
+      if (history.length === 0) return;
+      let csv = "Data,Budget,Speso,Resto,Ticker,Quote_Iniziali,Quote_Da_Comprare,Quote_Totali_Dopo,Prezzo,Target_Pct,Spesa_ETF\n";
+      history.forEach(h => {
+        h.items.forEach(x => {
+          const totalAfter = x.new_shares ?? (x.shares + x.shares_to_buy);
+          csv += `"${h.date}",${h.budget.toFixed(2)},${h.totalSpent.toFixed(2)},${h.remaining.toFixed(2)},${x.ticker},${x.shares},${x.shares_to_buy},${totalAfter},${x.price},${x.target_pct},${x.spent_eur.toFixed(2)}\n`;
+        });
+      });
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "storico_ribilanciamento_etf.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    const savedBudget = localStorage.getItem("etf_budget");
+    if (savedBudget) document.getElementById("budgetInput").value = savedBudget;
+    loadPrices();
+  </script>
+</body>
+</html>
