@@ -17,8 +17,13 @@
           Massimizzazione liquidità (quote intere) — Prezzi listino <span class="text-emerald-400 font-medium">Borsa Italiana (.MI / Directa)</span>
         </p>
       </div>
-      <div class="text-xs text-slate-400 bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
-        Ultimo aggiornamento prezzi: <span id="lastUpdate" class="text-slate-200 font-mono">caricamento...</span>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="text-xs text-slate-400 bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
+          Ultimo aggiornamento prezzi: <span id="lastUpdate" class="text-slate-200 font-mono">caricamento...</span>
+        </div>
+        <button id="refreshPricesBtn" onclick="refreshPrices()" class="bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold px-3 py-2 rounded-lg transition">
+          ↻ Aggiorna prezzi
+        </button>
       </div>
     </div>
 
@@ -168,23 +173,51 @@
     let portfolioChart = null;
     let weightsChart = null;
 
-    async function loadPrices() {
+    async function loadPrices(showFeedback = false) {
+      const btn = document.getElementById("refreshPricesBtn");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Aggiornamento...";
+      }
       try {
-        const res = await fetch("./prices.json?t=" + Date.now());
+        const res = await fetch("./prices.json?t=" + Date.now(), { cache: "no-store" });
         if (!res.ok) throw new Error("prices.json non trovato");
         const data = await res.json();
         fetchedPrices = data.prices || {};
         document.getElementById("lastUpdate").textContent = data.updated_at || "N/D";
-        portfolio = portfolio.map(e => ({
-          ...e,
-          price: fetchedPrices[e.ticker.toUpperCase()] ?? e.price
-        }));
+        let updatedCount = 0;
+        portfolio = portfolio.map(e => {
+          const newPrice = fetchedPrices[e.ticker.toUpperCase()];
+          if (newPrice !== undefined) {
+            updatedCount++;
+            return { ...e, price: newPrice };
+          }
+          return e;
+        });
+        saveState();
+        if (showFeedback) {
+          showInfo(`Prezzi aggiornati da prices.json (${updatedCount} ETF trovati).`);
+        }
       } catch {
         document.getElementById("lastUpdate").textContent = "manuale (prices.json non trovato)";
+        if (showFeedback) {
+          const box = document.getElementById("errorBox");
+          box.textContent = "Impossibile leggere prices.json. Controlla che il workflow in Actions sia stato eseguito con successo.";
+          box.classList.remove("hidden");
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "↻ Aggiorna prezzi";
+        }
       }
       renderTable();
       renderHistory();
       calculate(false);
+    }
+
+    function refreshPrices() {
+      loadPrices(true);
     }
 
     function saveState() {
@@ -333,7 +366,6 @@
     }
 
     function renderCharts(items, newTotal) {
-      // 1. Trend Valore Portafoglio + Retta di approssimazione
       const orderedHistory = history.slice().reverse();
       const labels = orderedHistory.map((h, i) => h.date ? h.date.split(",")[0] : `Run ${i + 1}`);
       const values = orderedHistory.map(h => {
@@ -382,7 +414,6 @@
         }
       });
 
-      // 2. Pesi Attuali vs Target + Retta di trend
       const tickers = items.map(e => e.ticker || "ETF");
       const newPcts = items.map(e => newTotal > 0 ? +(((e.current_value + e.spent_eur) / newTotal) * 100).toFixed(2) : 0);
       const targetPcts = items.map(e => +(e.target_pct || 0).toFixed(2));
@@ -649,7 +680,7 @@
 
     const savedBudget = localStorage.getItem("etf_budget");
     if (savedBudget) document.getElementById("budgetInput").value = savedBudget;
-    loadPrices();
+    loadPrices(false);
   </script>
 </body>
 </html>
