@@ -1,34 +1,34 @@
-import json
-from datetime import datetime
-import yfinance as yf
+name: Aggiorna Prezzi ETF (Borsa Italiana)
 
-# Inserisci qui i ticker come su Directa (senza .MI)
-TICKERS = ["SWDA", "EIMI", "AGGH", "VWCE", "XEON"]
+on:
+  schedule:
+    - cron: '30 17 * * 1-5' # 17:30 UTC (18:30 CET / 19:30 CEST) lun-ven
+  workflow_dispatch: # Permette l'avvio manuale da GitHub
 
-def fetch_borsa_italiana_prices():
-    prices = {}
-    for ticker in TICKERS:
-        yf_symbol = f"{ticker}.MI"
-        try:
-            data = yf.Ticker(yf_symbol)
-            hist = data.history(period="5d")
-            if not hist.empty:
-                last_price = float(hist["Close"].iloc[-1])
-                prices[ticker] = round(last_price, 4)
-                print(f"OK: {ticker} ({yf_symbol}) = {prices[ticker]} €")
-            else:
-                print(f"ATTENZIONE: nessun dato per {yf_symbol}")
-        except Exception as e:
-            print(f"ERRORE su {yf_symbol}: {e}")
+permissions:
+  contents: write
 
-    output = {
-        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "market": "Borsa Italiana (.MI / Directa ETFplus)",
-        "prices": prices
-    }
+jobs:
+  update-prices:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    with open("prices.json", "w", encoding="utf-8") as f:
-        json.dump(output, f, indent=2, ensure_ascii=False)
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
-if __name__ == "__main__":
-    fetch_borsa_italiana_prices()
+      - name: Install dependencies
+        run: pip install yfinance
+
+      - name: Fetch prices
+        run: python scripts/fetch_prices.py
+
+      - name: Commit and push updated prices
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add prices.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: update Borsa Italiana ETF prices" && git push)
