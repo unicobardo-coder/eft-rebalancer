@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-29 22:48:37",
+  "updated_at": "2026-12-30 22:53:23",
   "market": "Borsa Italiana (.MI / Directa ETFplus)",
   "prices": {
-    "SWDA": 132.65,
-    "EIMI": 44.625,
-    "AGGH": 4.8865,
-    "VWCE": 172.14,
-    "XEON": 151.27
+    "SWDA": 132.61,
+    "EIMI": 44.51,
+    "AGGH": 4.889,
+    "VWCE": 172.05,
+    "XEON": 151.3506
   }
 }
